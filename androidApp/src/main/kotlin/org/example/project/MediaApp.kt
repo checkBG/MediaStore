@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoAlbum
@@ -141,6 +142,12 @@ fun MediaApp(viewModel: MediaViewModel) {
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.AddAPhoto, contentDescription = null) },
+                    label = { Text("Похожие") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Cloud, contentDescription = null) },
                     label = { Text("Облако") }
                 )
@@ -151,7 +158,8 @@ fun MediaApp(viewModel: MediaViewModel) {
         when (selectedTab) {
             0 -> PhotoGallery(viewModel = viewModel, padding = padding)
             1 -> Albums(viewModel = viewModel, padding = padding)
-            2 -> Mail(viewModel = viewModel, padding = padding)
+            2 -> SimilarPhoto(viewModel = viewModel, padding = padding)
+            3 -> Mail(viewModel = viewModel, padding = padding)
         }
     }
 }

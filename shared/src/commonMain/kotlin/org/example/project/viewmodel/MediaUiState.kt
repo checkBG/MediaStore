@@ -19,7 +19,8 @@ data class MediaUiState(
     val errorMessage: String? = null,
     val message: String? = null,
     val cloudPath: String = "",
-    val cloudDelete: CloudDeleteState = CloudDeleteState.Idle
+    val cloudDelete: CloudDeleteState = CloudDeleteState.Idle,
+    val similarPhoto: SimilarPhotoState = SimilarPhotoState()
 )
 
 sealed interface CloudDeleteState {

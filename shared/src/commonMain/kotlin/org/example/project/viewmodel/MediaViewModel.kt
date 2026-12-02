@@ -12,22 +12,28 @@ import org.example.project.PhotoRepository
 import org.example.project.cloud.CloudRepository
 import org.example.project.cloud.CloudResult
 import org.example.project.model.Photo
+import org.example.project.similar.SimilarPhotoRepository
 
 /**
  * Общий ViewModel для локальной медиатеки и облачного удаления.
  *
  * Локальная часть:
- * - загрузка фото и альбомов;
- * - миниатюры;
- * - удаление локального файла.
+ * - загрузка фото и альбомов
+ * - миниатюры
+ * - удаление локального файла
  *
  * Облачная часть:
- * - ввод пути;
- * - removeFile в Cloud Mail.ru.
+ * - ввод пути
+ * - removeFile в Cloud Mail.ru
+ *
+ * Похожие фото:
+ * - выбор двух фото
+ * - сравнение перцептивных хешей
  */
 class MediaViewModel(
     private val photoRepository: PhotoRepository,
-    private val cloudRepository: CloudRepository
+    private val cloudRepository: CloudRepository,
+    private val similarPhotoRepository: SimilarPhotoRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MediaUiState())
@@ -106,54 +112,12 @@ class MediaViewModel(
         }
     }
 
-    /*TODO()*/
-    fun loadAlbums() {
-        viewModelScope.launch {
-            try {
-                val albums = photoRepository.getAlbums()
-                _uiState.update { it.copy(albums = albums) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(errorMessage = e.message ?: "Не удалось загрузить альбомы")
-                }
-            }
-        }
-    }
-
-    /**
-     * Тестовая загрузка миниатюры через MediaStore
-     * TODO()
-     */
-    fun loadThumbnail(photoId: Long) {
-        viewModelScope.launch {
-            val bytes = try {
-                photoRepository.getThumbnail(photoId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
-
-            if (bytes != null) {
-                _uiState.update {
-                    it.copy(thumbnails = it.thumbnails + (photoId to bytes))
-                }
-            } else {
-                _uiState.update {
-                    it.copy(message = "Не удалось загрузить миниатюру")
-                }
-            }
-        }
-    }
-
     /**
      * Прямое удаление локального файла через ContentResolver.
      *
      * На Android 11+ для чужих файлов нужен системный диалог:
-     * UI вызывает MediaStore.createDeleteRequest, а после успеха —
-     * onLocalPhotoRemoved(photo).
+     * UI вызывает MediaStore.createDeleteRequest, а
+     * после успеха onLocalPhotoRemoved(photo)
      */
     fun deleteLocalPhoto(photo: Photo) {
         viewModelScope.launch {
@@ -161,7 +125,7 @@ class MediaViewModel(
                 photoRepository.deletePhoto(photo)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 false
             }
 
@@ -176,12 +140,21 @@ class MediaViewModel(
     }
 
     /**
-     * Вызывать после успешного системного подтверждения удаления.
+     * Вызывать после успешного системного подтверждения удаления
      */
     fun onLocalPhotoRemoved(photo: Photo) {
-        _uiState.update {
-            it.copy(
-                photos = it.photos.filterNot { item -> item.id == photo.id },
+        _uiState.update { state ->
+            val similar = state.similarPhoto
+            val selectionChanged = similar.first?.id == photo.id ||
+                    similar.second?.id == photo.id
+
+            state.copy(
+                photos = state.photos.filterNot { item -> item.id == photo.id },
+                similarPhoto = similar.copy(
+                    first = similar.first?.takeIf { it.id != photo.id },
+                    second = similar.second?.takeIf { it.id != photo.id },
+                    match = if (selectionChanged) null else similar.match
+                ),
                 message = "Локальный файл удалён: ${photo.displayName}"
             )
         }
@@ -198,6 +171,114 @@ class MediaViewModel(
         }
     }
 
+    /** Выбрать фото для одного из двух слотов на экране "похожие" */
+    fun selectSimilarPhoto(slot: SimilarPhotoSlot, photo: Photo) {
+        _uiState.update { state ->
+            val similar = state.similarPhoto
+            val updated = when (slot) {
+                SimilarPhotoSlot.First -> similar.copy(first = photo)
+                SimilarPhotoSlot.Second -> similar.copy(second = photo)
+            }
+            state.copy(
+                similarPhoto = updated.copy(match = null, errorMessage = null)
+            )
+        }
+    }
+
+    /** Очистить выбранное фото в слоте */
+    fun clearSimilarPhoto(slot: SimilarPhotoSlot) {
+        _uiState.update { state ->
+            val similar = state.similarPhoto
+            val updated = when (slot) {
+                SimilarPhotoSlot.First -> similar.copy(first = null)
+                SimilarPhotoSlot.Second -> similar.copy(second = null)
+            }
+            state.copy(
+                similarPhoto = updated.copy(match = null, errorMessage = null)
+            )
+        }
+    }
+
+    /**
+     * Сравнить два выбранных фото
+     *
+     * Анализ изображений (декодирование, ресайз, хеши) выполняется
+     * в репозитории на Dispatchers.IO, UI получает только результат
+     */
+    fun compareSimilarPhotos() {
+        val similar = _uiState.value.similarPhoto
+        val first = similar.first
+        val second = similar.second
+
+        if (first == null || second == null) {
+            _uiState.update {
+                it.copy(
+                    similarPhoto = it.similarPhoto.copy(
+                        errorMessage = "Выберите оба фото"
+                    )
+                )
+            }
+            return
+        }
+
+        if (first.id == second.id) {
+            _uiState.update {
+                it.copy(
+                    similarPhoto = it.similarPhoto.copy(
+                        errorMessage = "Выберите два разных фото"
+                    )
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                similarPhoto = it.similarPhoto.copy(
+                    isComparing = true,
+                    match = null,
+                    errorMessage = null
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val match = try {
+                similarPhotoRepository.compare(first, second)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    similarPhoto = state.similarPhoto.copy(
+                        isComparing = false,
+                        match = match,
+                        errorMessage = if (match == null) {
+                            "Не удалось прочитать одно из изображений"
+                        } else {
+                            null
+                        }
+                    )
+                )
+            }
+        }
+    }
+
+    /** Сбросить результат сравнения, не трогая выбранные фото */
+    fun clearSimilarResult() {
+        _uiState.update {
+            it.copy(
+                similarPhoto = it.similarPhoto.copy(
+                    match = null,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
     /** обновляет введённый путь в состоянии */
     fun onCloudPathChange(path: String) {
         _uiState.update { it.copy(cloudPath = path) }
@@ -205,7 +286,7 @@ class MediaViewModel(
 
     /**
      * валидирует непустой путь, вызывает cloudRepository.removeFile, маппит все CloudResult в
-     * CloudDeleteState и message.
+     * CloudDeleteState и message
      *
      * path по умолчанию берётся из поля cloudPath.
      */
@@ -297,11 +378,6 @@ class MediaViewModel(
     /** очищает snackbar-сообщение */
     fun clearMessage() {
         _uiState.update { it.copy(message = null) }
-    }
-
-    /** TODO() */
-    fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
     }
 
     private companion object {

@@ -9,7 +9,8 @@ val appModule = module {
     viewModel {
         MediaViewModel(
             photoRepository = get(),
-            cloudRepository = get()
+            cloudRepository = get(),
+            similarPhotoRepository = get()
         )
     }
 }
